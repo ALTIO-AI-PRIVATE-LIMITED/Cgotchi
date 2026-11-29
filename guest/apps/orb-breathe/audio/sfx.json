@@ -1,0 +1,78 @@
+{
+  "schema_version": 2,
+  "sample_rate_hz": 16000,
+  "cpp_namespace": "orb_breathe_sfx",
+  "header_guard": "MICROPIXEL_ORB_BREATHE_SFX_PROFILES_HPP",
+  "reference_effect": "tap",
+  "reference_momentary_rms_dbfs": -12.0,
+  "effects": {
+    "tap": {
+      "max_rate_hz": 4.0,
+      "check_repetition_exposure": true,
+      "target_relative_db": 0.0,
+      "tones": [
+        {
+          "waveform": "triangle",
+          "frequency_hz": 600,
+          "duration_ms": 50,
+          "volume_per_mille": 525,
+          "attack_ms": 3,
+          "release_ms": 20,
+          "delay_ms": 0
+        }
+      ]
+    },
+    "inhale": {
+      "max_rate_hz": 0.5,
+      "target_relative_db": -6.0,
+      "tones": [
+        {
+          "waveform": "triangle",
+          "frequency_hz": 392,
+          "duration_ms": 220,
+          "volume_per_mille": 222,
+          "attack_ms": 40,
+          "release_ms": 150,
+          "delay_ms": 0
+        }
+      ]
+    },
+    "hold": {
+      "max_rate_hz": 0.5,
+      "target_relative_db": -7.0,
+      "tones": [
+        {
+          "waveform": "triangle",
+          "frequency_hz": 523,
+          "duration_ms": 160,
+          "volume_per_mille": 216,
+          "attack_ms": 30,
+          "release_ms": 120,
+          "delay_ms": 0
+        }
+      ]
+    },
+    "exhale": {
+      "max_rate_hz": 0.5,
+      "target_relative_db": -6.0,
+      "tones": [
+        {
+          "waveform": "triangle",
+          "frequency_hz": 330,
+          "duration_ms": 260,
+          "volume_per_mille": 219,
+          "attack_ms": 40,
+          "release_ms": 180,
+          "delay_ms": 0
+        }
+      ]
+    }
+  },
+  "limits": {
+    "peak_dbfs_max": -3.0,
+    "repetition_exposure_dbfs_max": -18.0,
+    "high_frequency_ratio_max": 0.1,
+    "transient_delta_relative_db_max": -6.0,
+    "momentary_tolerance_db": 1.0
+  }
+}
