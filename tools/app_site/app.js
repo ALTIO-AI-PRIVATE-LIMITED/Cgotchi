@@ -459,11 +459,29 @@ $('restartOk').onclick = () => $('restartNotice').close();
 $('fwUpdate').onclick = () => flash('update');
 $('fwFull').onclick = () => confirmThen('Full reset erases every app and setting on this Gotchi, then installs the firmware. You can reinstall apps from this page after. Continue?', () => flash('full'));
 
-// Public store: browse + install open to everyone; Google sign-in deferred.
+// Public store: browse + install open to everyone. Sign-in is only needed to publish an app (Developers tab).
+let devSigninStarted = false;
+async function startDevSignin() {
+  if (devSigninStarted) return; devSigninStarted = true;
+  const { googleClientId } = await fetch('/api/auth/config').then(r => r.json()).catch(() => ({}));
+  if (!googleClientId) { $('devSigninMsg').textContent = 'Publishing opens soon.'; return; }
+  try { await new Promise((ok, fail) => { const s = document.createElement('script'); s.src = 'https://accounts.google.com/gsi/client'; s.onload = ok; s.onerror = fail; document.head.append(s); }); }
+  catch { $('devSigninMsg').textContent = 'Google sign-in could not load. Check your connection and reload the page.'; return; }
+  google.accounts.id.initialize({ client_id: googleClientId, callback: async ({ credential }) => {
+    try { await post('/api/auth/google', { credential }); location.reload(); }
+    catch (err) { $('devSigninMsg').textContent = err.message; }
+  } });
+  google.accounts.id.renderButton($('devGoogleBtn'), { theme: 'filled_black', size: 'large', shape: 'pill', text: 'signin_with' });
+}
 $('login').hidden = true;
 $('appView').hidden = false;
-{ const f = document.querySelector('.foot'); if (f) f.hidden = true;
-  const d = document.querySelector('[data-tab="developers"]'); if (d) d.hidden = true; }
 loadFirmware();
-{ let v = location.hash.slice(1); if (v === 'developers' || v === 'review') v = 'apps'; showView(v); }
+const me = await fetch('/api/auth/me').then(r => r.ok ? r.json() : null).catch(() => null);
+if (me?.email) { $('who').textContent = me.email; $('submitForm').hidden = false; loadDeveloperArea(); }
+else {
+  document.querySelector('.foot').hidden = true; $('devSignin').hidden = false;
+  addEventListener('hashchange', () => { if (location.hash === '#developers') startDevSignin(); });
+  if (location.hash === '#developers') startDevSignin();
+}
+showView(location.hash.slice(1));
 await loadCatalog(); render(); startHero();

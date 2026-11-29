@@ -138,7 +138,7 @@
 
   /* sign-in */
   #login { min-height:100vh; align-content:center; }
-  #googleBtn { color-scheme:light; min-height:44px; margin-top:6px; }
+  #googleBtn, #devGoogleBtn { color-scheme:light; min-height:44px; margin-top:6px; }
   .loginhero { max-width:820px; width:100%; margin:auto; }
 
   dialog { border:1px solid var(--line); border-radius:16px; background:var(--card); color:var(--text); max-width:380px; }
@@ -265,7 +265,12 @@
     <section class="view" id="view-developers" hidden>
       <h2>Publish your app</h2>
       <div class="devgrid">
-        <form class="panel" id="submitForm" style="margin:0">
+        <div class="panel" id="devSignin" style="margin:0" hidden>
+          <p style="margin-top:0">Made an app for cgotchi? Share it with everyone. Sign in with Google to send it for review.</p>
+          <div id="devGoogleBtn"></div>
+          <small class="meta" id="devSigninMsg"></small>
+        </div>
+        <form class="panel" id="submitForm" style="margin:0" hidden>
           <label class="field">App title<input name="title" required maxlength="60"></label>
           <label class="field">Description<small>What it does and anything people need to use it. At least 20 characters.</small><textarea name="description" required minlength="20" maxlength="2000" rows="4"></textarea></label>
           <label class="field">App file<small>The .bin bundle from the Gotchi CLI, built for xtensa. Up to 3.8 MB.</small><input name="bundle" type="file" accept=".bin,application/octet-stream" required></label>
