@@ -98,6 +98,11 @@
   .more { font-size:13px; } .more summary { cursor:pointer; color:var(--accent2); font-weight:500; }
   .more .info { padding-top:6px; } .more b { display:block; font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin-top:8px; }
   .more p { margin:2px 0 0; } .more ul { margin:4px 0 0; padding-left:18px; }
+  #videoHelp { margin-bottom:12px; } #videoHelp ol { margin:8px 0 2px; padding-left:20px; line-height:1.5; } #videoHelp li { margin:4px 0; }
+  #videoHelp b { display:inline; font-size:inherit; text-transform:none; letter-spacing:0; color:var(--ink); margin:0; }
+  #videoHelp .video { position:relative; width:100%; max-width:640px; aspect-ratio:16/9; margin:8px 0 6px; border-radius:10px; overflow:hidden; background:#000; }
+  #videoHelp .video iframe { position:absolute; inset:0; width:100%; height:100%; border:0; }
+  #videoHelp .chapters { display:flex; flex-wrap:wrap; gap:6px 14px; margin:2px 0 4px; }
   #usbHelp { margin-bottom:12px; } #usbHelp ol { margin:8px 0 2px; padding-left:20px; line-height:1.5; } #usbHelp li { margin:4px 0; }
   #usbHelp b { display:inline; font-size:inherit; text-transform:none; letter-spacing:0; color:var(--ink); margin:0; }
   #usbHelp .btns { margin:6px 0 2px; display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
@@ -190,6 +195,25 @@
 
   <div class="wrap">
     <div class="msg warn" id="noserial" hidden>This browser can't talk to USB devices. Open this page in Chrome or Edge on a computer.</div>
+    <details class="msg more" id="videoHelp">
+      <summary>New to cgotchi? Watch the 6-minute setup video</summary>
+      <div class="video"><iframe src="https://www.youtube-nocookie.com/embed/8O-V52ETM84" title="cgotchi setup guide: flash firmware, install apps and build your own with AI" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></div>
+      <div class="chapters">
+        <a href="https://youtu.be/8O-V52ETM84?t=0" target="_blank" rel="noopener">0:00 What is cgotchi</a>
+        <a href="https://youtu.be/8O-V52ETM84?t=55" target="_blank" rel="noopener">0:55 Hardware</a>
+        <a href="https://youtu.be/8O-V52ETM84?t=163" target="_blank" rel="noopener">2:43 Connecting over USB</a>
+        <a href="https://youtu.be/8O-V52ETM84?t=182" target="_blank" rel="noopener">3:02 Firmware and apps</a>
+        <a href="https://youtu.be/8O-V52ETM84?t=286" target="_blank" rel="noopener">4:46 Build your own app with AI</a>
+        <a href="https://youtu.be/8O-V52ETM84?t=349" target="_blank" rel="noopener">5:49 Share your apps</a>
+      </div>
+      <ol>
+        <li><b>Plug in.</b> Use a USB-C data cable in the port marked <b>USB 5V/IN</b> (not UART), then click <b>Connect Gotchi</b> in Chrome or Edge.</li>
+        <li><b>Update the firmware.</b> Open the <a href="#firmware">Firmware</a> tab and click <b>Update firmware</b>. Use <b>Full reset</b> only if you want a clean Gotchi.</li>
+        <li><b>Install apps.</b> Go back to <a href="#apps">Apps</a>, pick one and click <b>Install</b>. It shows up on the Gotchi's home screen.</li>
+        <li><b>Quick settings.</b> On the Gotchi, swipe down from the top for volume, brightness and battery.</li>
+        <li><b>Build your own.</b> Open the <a href="https://github.com/ALTIO-AI-PRIVATE-LIMITED/Cgotchi" target="_blank" rel="noopener">cgotchi GitHub repo</a> in an AI coding tool (Claude Code, Codex and others) and describe the app you want. It builds and installs it over USB.</li>
+      </ol>
+    </details>
     <details class="msg more" id="usbHelp">
       <summary>Gotchi not showing up when you click Connect? Follow these steps</summary>
       <ol>
