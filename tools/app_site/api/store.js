@@ -1,10 +1,9 @@
-// Relays the public MicroPixel App Store catalog (micropixel.ai sends no CORS headers).
+// The Gotchi store now serves ONLY our own prebuilt apps (private/apps/index.json).
+// The upstream micropixel.ai catalog is intentionally disabled: it lists other
+// developers' apps for different hardware, which installed empty on our Gotchis.
+// To re-enable the upstream "More apps" section later, restore the fetch relay below.
 
 export default async function handler(req, res) {
-  const upstream = await fetch('https://micropixel.ai/api/v1/store/apps', {
-    headers: { 'User-Agent': 'Gotchi-App-Site/1.0', Accept: 'application/json' },
-  });
-  if (!upstream.ok) return res.status(502).json({ error: `micropixel.ai answered ${upstream.status}` });
-  res.setHeader('Cache-Control', 's-maxage=600, stale-while-revalidate=3600');
-  res.status(200).json(await upstream.json());
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(200).json({ apps: [], devices: [] });
 }

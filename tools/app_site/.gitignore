@@ -1,3 +1,7 @@
 .vercel
 .env*
 node_modules
+
+# Keep the store's prebuilt app + firmware images (served by api/file.js)
+!private/apps/*.bundle.bin
+!private/firmware/*.bin
