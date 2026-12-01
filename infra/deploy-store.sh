@@ -11,8 +11,19 @@ trap 'rm -rf "$workdir"' EXIT
 cd "$workdir"
 tar -xzf "$bundle"
 
-deployment_url="$(vercel deploy --prod --skip-domain --yes --non-interactive --scope "$team" \
+deployment_json="$(vercel deploy --prod --skip-domain --yes --non-interactive --json --scope "$team" \
   --archive=tgz --meta "ciCommitSha=$commit")"
+deployment_url="$(node --input-type=module -e '
+  import { readFileSync } from "node:fs";
+
+  try {
+    const { deployment } = JSON.parse(readFileSync(0, "utf8"));
+    process.stdout.write(typeof deployment?.url === "string" ? deployment.url : "");
+  } catch {
+    console.error("Vercel returned invalid deployment JSON.");
+    process.exitCode = 1;
+  }
+' <<< "$deployment_json")"
 if [[ ! "$deployment_url" =~ ^https://[a-z0-9-]+\.vercel\.app$ || "$deployment_url" == "$production_url" ]]; then
   printf 'Vercel did not return a staged deployment URL.\n' >&2
   exit 1
