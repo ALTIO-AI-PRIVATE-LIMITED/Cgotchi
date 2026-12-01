@@ -1,0 +1,14 @@
+version: 0.2
+
+env:
+  shell: bash
+
+phases:
+  install:
+    runtime-versions:
+      nodejs: 26
+    commands:
+      - env -u VERCEL_TOKEN npm install --global --no-audit --no-fund --ignore-scripts vercel@56.5.0
+  build:
+    commands:
+      - bash infra/deploy-store.sh
