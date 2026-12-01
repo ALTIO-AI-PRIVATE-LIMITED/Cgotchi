@@ -10,5 +10,6 @@ export default function handler(req, res) {
   }
   if (req.method !== 'GET') return res.status(405).end();
   const email = sessionEmail(req);
-  res.status(email ? 200 : 401).json({ email, admin: isAdmin(email) });
+  const analyticsEnabled = Boolean(email) && process.env.VERCEL_ENV === 'production';
+  res.status(email ? 200 : 401).json({ email, admin: isAdmin(email), analyticsEnabled });
 }
