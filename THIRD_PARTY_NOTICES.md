@@ -310,3 +310,7 @@ The subset generator reads the pinned [DeepSeek-V4-Flash tokenizer](https://hugg
 
 The bounded CJK rasterizer includes the existing LVGL dependency's `stb_truetype_htcw.h` implementation
 under its upstream MIT/public-domain license; no copy of the third-party implementation is maintained here.
+
+## cgotchi App Store
+
+The store uses [jose 5.10.0](https://github.com/panva/jose/tree/v5.10.0) to verify Google ID tokens. It is distributed under the [MIT license](https://github.com/panva/jose/blob/v5.10.0/LICENSE.md).

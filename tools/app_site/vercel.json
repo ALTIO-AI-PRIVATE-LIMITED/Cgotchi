@@ -1,10 +1,15 @@
 {
+  "outputDirectory": "public",
   "functions": {
+    "api/site.js": { "includeFiles": "{index.html,app.js,gotchi-usb.js,app_info.json,covers/*.png,help/usb-port.jpg}" },
     "api/file.js": { "includeFiles": "private/**", "maxDuration": 60 },
     "api/download.js": { "maxDuration": 60 },
     "api/submissions.js": { "includeFiles": "private/apps/index.json", "maxDuration": 60 }
   },
   "routes": [
+    { "src": "/(?:index\\.html)?", "dest": "/api/site?asset=index.html" },
+    { "src": "/(app\\.js|gotchi-usb\\.js|app_info\\.json|covers/[a-zA-Z0-9._-]+\\.png|help/usb-port\\.jpg)", "dest": "/api/site?asset=$1" },
+    { "src": "/sign-in\\.html", "headers": { "Cache-Control": "private, no-store", "Cross-Origin-Opener-Policy": "same-origin-allow-popups" }, "continue": true },
     { "src": "/(private|lib|\\.vercel)(/.*)?", "status": 404, "dest": "/404" }
   ]
 }

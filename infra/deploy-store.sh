@@ -40,17 +40,39 @@ verify_file() {
   fi
 }
 
-verify_store() {
-  local base_url=$1 status
-  verify_file "$base_url" / index.html
-  verify_file "$base_url" /logo.svg logo.svg
-  verify_file "$base_url" '/api/file?path=apps%2Findex.json' private/apps/index.json
-  verify_file "$base_url" '/api/file?path=firmware%2Fmanifest.json' private/firmware/manifest.json
+verify_status() {
+  local base_url=$1 route=$2 expected="$3 ${4:-}" actual
+  actual="$(curl --silent --show-error --retry 2 --max-time 30 --output /dev/null \
+    --write-out '%{http_code} %{redirect_url}' "$base_url$route")"
+  if [[ "$actual" != "$expected" ]]; then
+    printf 'Unexpected response from %s%s (expected %s, got %s).\n' \
+      "$base_url" "$route" "$expected" "$actual" >&2
+    return 1
+  fi
+}
 
-  status="$(curl --silent --show-error --max-time 30 --output /dev/null \
-    --write-out '%{http_code}' "$base_url/private/apps/index.json")"
-  if [[ "$status" != 404 ]]; then
-    printf 'Expected direct access to /private/apps/index.json to return 404, got %s.\n' "$status" >&2
+verify_store() {
+  local base_url=$1
+  verify_file "$base_url" /sign-in.html public/sign-in.html
+  verify_file "$base_url" /sign-in.js public/sign-in.js
+  verify_file "$base_url" /logo.svg public/logo.svg
+  verify_status "$base_url" / 302 "$base_url/sign-in.html"
+  verify_status "$base_url" /index.html 302 "$base_url/sign-in.html"
+  verify_status "$base_url" /app.js 401
+  verify_status "$base_url" /app_info.json 401
+  verify_status "$base_url" /covers/cheeko.go-abc.png 401
+  verify_status "$base_url" '/api/site?asset=app_info.json' 401
+  verify_status "$base_url" '/api/file?path=apps%2Findex.json' 401
+  verify_status "$base_url" '/api/file?path=firmware%2Fmanifest.json' 401
+  verify_status "$base_url" /api/auth/me 401
+  verify_status "$base_url" /private/apps/index.json 404
+
+  if ! curl --fail --silent --show-error --retry 2 --max-time 30 "$base_url/api/auth/config" | node -e '
+    const config = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    if (!/^[\w-]+\.apps\.googleusercontent\.com$/.test(config.googleClientId) ||
+        !/^[\w-]{43}$/.test(config.nonce)) process.exitCode = 1;
+  '; then
+    printf 'Google sign-in is unavailable on %s. Check the Vercel environment variables.\n' "$base_url" >&2
     return 1
   fi
 }

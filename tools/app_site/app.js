@@ -273,31 +273,24 @@ $('q').oninput = render;
 if (!GotchiUsb.supported()) { $('noserial').hidden = false; $('connect').disabled = true; }
 navigator.serial?.addEventListener('disconnect', () => { usb = null; device = null; showDevice(); });
 
-// ---------- sign-in gate ----------
+// ---------- signed-in account ----------
 async function post(url, body) {
   const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Something went wrong'); return j;
 }
-async function showLogin() {
-  $('login').hidden = false;
-  const { googleClientId } = await fetch('/api/auth/config').then(r => r.json()).catch(() => ({}));
-  if (!googleClientId) { $('loginMsg').textContent = 'Google sign-in is not set up yet.'; return; }
-  await new Promise((ok, fail) => { const s = document.createElement('script'); s.src = 'https://accounts.google.com/gsi/client'; s.onload = ok; s.onerror = fail; document.head.append(s); });
-  google.accounts.id.initialize({ client_id: googleClientId, callback: async ({ credential }) => {
-    try { const { email } = await post('/api/auth/google', { credential }); await enter(email); }
-    catch (err) { $('loginMsg').textContent = err.message; }
-  } });
-  google.accounts.id.renderButton($('googleBtn'), { theme: 'filled_black', size: 'large', shape: 'pill', text: 'signin_with' });
-}
-$('signout').onclick = async e => { e.preventDefault(); await post('/api/auth/me', {}); try { google.accounts.id.disableAutoSelect(); } catch {} location.reload(); };
+$('signout').onclick = async e => {
+  e.preventDefault();
+  try {
+    await post('/api/auth/me', {});
+    location.replace('/sign-in.html');
+  } catch (error) {
+    alertMsg(error.message);
+  }
+};
 
-async function enter(email) {
-  $('login').hidden = true; $('appView').hidden = false; $('who').textContent = email;
-  loadFirmware();
-  showView(location.hash.slice(1));
-  loadDeveloperArea();
-  await loadCatalog(); render(); startHero();
-}
+addEventListener('pageshow', event => {
+  if (event.persisted) location.reload();
+});
 
 // ---------- developer submissions and review ----------
 const STATUS = { pending: 'Waiting for review', approved: 'Approved and live', rejected: 'Rejected' };
@@ -381,12 +374,6 @@ async function loadReview() {
   if (live.length) { const h = document.createElement('h2'); h.textContent = 'Live community apps'; root.append(h); for (const s of live) root.append(reviewCard(s)); }
 }
 
-async function loadDeveloperArea() {
-  loadMine();
-  const me = await fetch('/api/auth/me').then(r => r.ok ? r.json() : null).catch(() => null);
-  if (me?.admin) { $('tabReview').hidden = false; loadReview(); if (location.hash === '#review') showView('review'); }
-}
-
 $('submitForm').onsubmit = async e => {
   e.preventDefault();
   const form = e.target, msg = $('submitMsg'), data = new FormData(form);
@@ -459,29 +446,21 @@ $('restartOk').onclick = () => $('restartNotice').close();
 $('fwUpdate').onclick = () => flash('update');
 $('fwFull').onclick = () => confirmThen('Full reset erases every app and setting on this Gotchi, then installs the firmware. You can reinstall apps from this page after. Continue?', () => flash('full'));
 
-// Public store: browse + install open to everyone. Sign-in is only needed to publish an app (Developers tab).
-let devSigninStarted = false;
-async function startDevSignin() {
-  if (devSigninStarted) return; devSigninStarted = true;
-  const { googleClientId } = await fetch('/api/auth/config').then(r => r.json()).catch(() => ({}));
-  if (!googleClientId) { $('devSigninMsg').textContent = 'Publishing opens soon.'; return; }
-  try { await new Promise((ok, fail) => { const s = document.createElement('script'); s.src = 'https://accounts.google.com/gsi/client'; s.onload = ok; s.onerror = fail; document.head.append(s); }); }
-  catch { $('devSigninMsg').textContent = 'Google sign-in could not load. Check your connection and reload the page.'; return; }
-  google.accounts.id.initialize({ client_id: googleClientId, callback: async ({ credential }) => {
-    try { await post('/api/auth/google', { credential }); location.reload(); }
-    catch (err) { $('devSigninMsg').textContent = err.message; }
-  } });
-  google.accounts.id.renderButton($('devGoogleBtn'), { theme: 'filled_black', size: 'large', shape: 'pill', text: 'signin_with' });
+const account = await fetch('/api/auth/me').catch(() => null);
+if (account?.status === 401) {
+  location.replace('/sign-in.html' + location.hash);
+} else if (account?.ok) {
+  const { email, admin } = await account.json();
+  $('who').textContent = email;
+  $('tabReview').hidden = !admin;
+  $('appView').hidden = false;
+  showView(location.hash.slice(1));
+  loadFirmware();
+  loadMine();
+  if (admin) loadReview();
+  await loadCatalog();
+  render();
+  startHero();
+} else {
+  alertMsg('Could not load your account. Reload the page to try again.');
 }
-$('login').hidden = true;
-$('appView').hidden = false;
-loadFirmware();
-const me = await fetch('/api/auth/me').then(r => r.ok ? r.json() : null).catch(() => null);
-if (me?.email) { $('who').textContent = me.email; $('submitForm').hidden = false; loadDeveloperArea(); }
-else {
-  document.querySelector('.foot').hidden = true; $('devSignin').hidden = false;
-  addEventListener('hashchange', () => { if (location.hash === '#developers') startDevSignin(); });
-  if (location.hash === '#developers') startDevSignin();
-}
-showView(location.hash.slice(1));
-await loadCatalog(); render(); startHero();

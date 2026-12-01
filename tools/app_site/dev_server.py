@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local preview of the Gotchi App site, with the same /api relays as Vercel.
+"""Loopback-only preview of the Gotchi App site with a simulated session.
 
 python3 tools/app_site/dev_server.py  then open http://localhost:8767 in Chrome.
 """
@@ -42,6 +42,8 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.reply(upstream(f"https://micropixel.ai/api/v1/store/releases/{rid}/download"), "application/octet-stream")
         except Exception as error:
             return self.reply(str(error).encode(), "text/plain", 502)
+        if parts.path in {"/logo.svg", "/privacy.html", "/terms.html"}:
+            self.path = "/public" + parts.path
         super().do_GET()
 
     def reply(self, body: bytes, kind: str, status: int = 200):

@@ -49,7 +49,6 @@ export default async function handler(req, res) {
     if (req.method === 'POST') return await create(req, res, email);
     if (req.method !== 'GET') return res.status(405).end();
     const scope = String(req.query.scope || 'approved');
-    res.setHeader('Cache-Control', 'private, no-store');
     const metas = await allMeta();
     if (scope === 'mine') return res.status(200).json({ submissions: metas.filter(m => m.developer === email).map(ownerView) });
     if (scope === 'review') {
