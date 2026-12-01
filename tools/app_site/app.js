@@ -1,6 +1,8 @@
 import { GotchiUsb } from './gotchi-usb.js';
 
 const STORE = 'https://micropixel.ai';
+const GA_MEASUREMENT_ID = 'G-WBYTQQ54MQ';
+const BUILT_IN_APPS_LABEL = 'Cgotchi apps';
 // Cheeko Gotchi: ESP32-S3, 296x240 screen. Used until a real Gotchi is connected.
 const GOTCHI = { target: 'xtensa', width: 296, height: 240 };
 const $ = id => document.getElementById(id);
@@ -8,6 +10,32 @@ let catalog = [];        // merged list of installable apps
 let device = null;       // { status, apps, storeUsed, storeTotal }
 let usb = null, busy = false, filter = 'all', firstPaint = true;
 const progress = new Map();
+let analyticsTag;
+
+function startStoreAnalytics(enabled) {
+  const debug = new URLSearchParams(location.search).get('analytics_debug') === '1';
+  if (!enabled && !debug) return;
+
+  window.dataLayer = window.dataLayer || [];
+  function gtag() { window.dataLayer.push(arguments); }
+  gtag('js', new Date());
+  gtag('config', GA_MEASUREMENT_ID, {
+    send_page_view: false,
+    allow_google_signals: false,
+    allow_ad_personalization_signals: false,
+    ...(debug ? { debug_mode: true } : {}),
+  });
+
+  const tag = document.createElement('script');
+  tag.async = true;
+  tag.src = 'https://www.googletagmanager.com/gtag/js?id=' + GA_MEASUREMENT_ID;
+  document.head.append(tag);
+  analyticsTag = gtag;
+}
+
+function trackStoreEvent(name, parameters = {}) {
+  analyticsTag?.('event', name, { ...parameters, send_to: GA_MEASUREMENT_ID });
+}
 
 // ---------- catalog: upstream store + our own prebuilt apps ----------
 function cmpVersion(a = '', b = '') {
@@ -43,7 +71,7 @@ async function loadCatalog() {
       const other = existing.releases.find(r => r.target === a.target);
       if (!other || cmpVersion(a.version, other.version) > 0) existing.releases = [...existing.releases.filter(r => r.target !== a.target), rel];
     } else {
-      byId.set(a.appId, { appId: a.appId, title: a.title, summary: a.summary || '', developer: 'Cheeko', cover: '', source: 'Cheeko apps', releases: [rel] });
+      byId.set(a.appId, { appId: a.appId, title: a.title, summary: a.summary || '', developer: 'Cgotchi', cover: '', source: BUILT_IN_APPS_LABEL, releases: [rel] });
     }
   }
   for (const a of community.apps || []) {
@@ -54,7 +82,7 @@ async function loadCatalog() {
   for (const [id, a] of byId) {
     const extra = info[id]; if (!extra) continue;
     a.summary = extra.summary || a.summary; a.info = extra;
-    if (extra.cover !== false && (!a.cover || a.source === 'Cheeko apps')) a.cover = a.cover || `/covers/${id}.png`;
+    if (extra.cover !== false && (!a.cover || a.source === BUILT_IN_APPS_LABEL)) a.cover = a.cover || `/covers/${id}.png`;
   }
   catalog = [...byId.values()].sort((x, y) => x.title.localeCompare(y.title));
 }
@@ -98,7 +126,7 @@ function render() {
   }
   $('updateAll').disabled = busy || !rows.some(r => r.update);
   const root = $('sections'); root.innerHTML = '';
-  for (const name of ['Cheeko apps', 'More apps', 'Community apps', 'Only on this Gotchi']) {
+  for (const name of [BUILT_IN_APPS_LABEL, 'More apps', 'Community apps', 'Only on this Gotchi']) {
     const list = groups.get(name); if (!list?.length) continue;
     const h = document.createElement('h2'); h.textContent = name; const n = document.createElement('span'); n.className = 'count'; n.textContent = list.length; h.append(n); root.append(h);
     const grid = document.createElement('div'); grid.className = 'grid'; root.append(grid);
@@ -164,6 +192,11 @@ addEventListener('hashchange', () => showView(location.hash.slice(1)));
 
 function card(r) {
   const el = document.createElement('div'); el.className = 'card';
+  if (r.releases.length) {
+    const parameters = { store_app_id: r.appId };
+    if (r.source === BUILT_IN_APPS_LABEL) parameters.store_app_name = r.title;
+    el.addEventListener('click', () => trackStoreEvent('app_tap', parameters), { capture: true });
+  }
   el.innerHTML = `<div class="cover"></div><div class="body"><h3></h3><div class="meta"></div><div class="pills"></div><div class="sum"></div><details class="more" hidden><summary>About this app</summary><div class="info"></div></details><div class="progress" hidden><div></div></div><div class="actions"></div></div>`;
   const cover = el.querySelector('.cover');
   if (r.cover) { const img = new Image(); img.loading = 'lazy'; img.alt = ''; img.onerror = () => { cover.textContent = r.title.slice(0, 14); }; img.src = r.cover; cover.append(img); } else cover.textContent = r.title.slice(0, 14);
@@ -262,6 +295,7 @@ $('connect').onclick = async () => {
   try {
     const c = new GotchiUsb(); await c.connect(); usb = c;
     await refreshDevice();
+    if (usb === c) trackStoreEvent('cgotchi_connected');
   } catch (e) { usb = null; $('usbHelp').open = true; if (e.name !== 'NotFoundError') alertMsg('Could not connect: ' + e.message); }
 };
 $('updateAll').onclick = async () => {
@@ -273,31 +307,24 @@ $('q').oninput = render;
 if (!GotchiUsb.supported()) { $('noserial').hidden = false; $('connect').disabled = true; }
 navigator.serial?.addEventListener('disconnect', () => { usb = null; device = null; showDevice(); });
 
-// ---------- sign-in gate ----------
+// ---------- signed-in account ----------
 async function post(url, body) {
   const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Something went wrong'); return j;
 }
-async function showLogin() {
-  $('login').hidden = false;
-  const { googleClientId } = await fetch('/api/auth/config').then(r => r.json()).catch(() => ({}));
-  if (!googleClientId) { $('loginMsg').textContent = 'Google sign-in is not set up yet.'; return; }
-  await new Promise((ok, fail) => { const s = document.createElement('script'); s.src = 'https://accounts.google.com/gsi/client'; s.onload = ok; s.onerror = fail; document.head.append(s); });
-  google.accounts.id.initialize({ client_id: googleClientId, callback: async ({ credential }) => {
-    try { const { email } = await post('/api/auth/google', { credential }); await enter(email); }
-    catch (err) { $('loginMsg').textContent = err.message; }
-  } });
-  google.accounts.id.renderButton($('googleBtn'), { theme: 'filled_black', size: 'large', shape: 'pill', text: 'signin_with' });
-}
-$('signout').onclick = async e => { e.preventDefault(); await post('/api/auth/me', {}); try { google.accounts.id.disableAutoSelect(); } catch {} location.reload(); };
+$('signout').onclick = async e => {
+  e.preventDefault();
+  try {
+    await post('/api/auth/me', {});
+    location.replace('/sign-in.html');
+  } catch (error) {
+    alertMsg(error.message);
+  }
+};
 
-async function enter(email) {
-  $('login').hidden = true; $('appView').hidden = false; $('who').textContent = email;
-  loadFirmware();
-  showView(location.hash.slice(1));
-  loadDeveloperArea();
-  await loadCatalog(); render(); startHero();
-}
+addEventListener('pageshow', event => {
+  if (event.persisted) location.reload();
+});
 
 // ---------- developer submissions and review ----------
 const STATUS = { pending: 'Waiting for review', approved: 'Approved and live', rejected: 'Rejected' };
@@ -381,12 +408,6 @@ async function loadReview() {
   if (live.length) { const h = document.createElement('h2'); h.textContent = 'Live community apps'; root.append(h); for (const s of live) root.append(reviewCard(s)); }
 }
 
-async function loadDeveloperArea() {
-  loadMine();
-  const me = await fetch('/api/auth/me').then(r => r.ok ? r.json() : null).catch(() => null);
-  if (me?.admin) { $('tabReview').hidden = false; loadReview(); if (location.hash === '#review') showView('review'); }
-}
-
 $('submitForm').onsubmit = async e => {
   e.preventDefault();
   const form = e.target, msg = $('submitMsg'), data = new FormData(form);
@@ -456,32 +477,28 @@ async function flash(mode) {
   if (restarted) $('restartNotice').showModal();
 }
 $('restartOk').onclick = () => $('restartNotice').close();
-$('fwUpdate').onclick = () => flash('update');
+$('fwUpdate').onclick = () => {
+  trackStoreEvent('firmware_update_attempt');
+  flash('update');
+};
 $('fwFull').onclick = () => confirmThen('Full reset erases every app and setting on this Gotchi, then installs the firmware. You can reinstall apps from this page after. Continue?', () => flash('full'));
 
-// Public store: browse + install open to everyone. Sign-in is only needed to publish an app (Developers tab).
-let devSigninStarted = false;
-async function startDevSignin() {
-  if (devSigninStarted) return; devSigninStarted = true;
-  const { googleClientId } = await fetch('/api/auth/config').then(r => r.json()).catch(() => ({}));
-  if (!googleClientId) { $('devSigninMsg').textContent = 'Publishing opens soon.'; return; }
-  try { await new Promise((ok, fail) => { const s = document.createElement('script'); s.src = 'https://accounts.google.com/gsi/client'; s.onload = ok; s.onerror = fail; document.head.append(s); }); }
-  catch { $('devSigninMsg').textContent = 'Google sign-in could not load. Check your connection and reload the page.'; return; }
-  google.accounts.id.initialize({ client_id: googleClientId, callback: async ({ credential }) => {
-    try { await post('/api/auth/google', { credential }); location.reload(); }
-    catch (err) { $('devSigninMsg').textContent = err.message; }
-  } });
-  google.accounts.id.renderButton($('devGoogleBtn'), { theme: 'filled_black', size: 'large', shape: 'pill', text: 'signin_with' });
+const account = await fetch('/api/auth/me').catch(() => null);
+if (account?.status === 401) {
+  location.replace('/sign-in.html' + location.hash);
+} else if (account?.ok) {
+  const { email, admin, analyticsEnabled } = await account.json();
+  startStoreAnalytics(analyticsEnabled);
+  $('who').textContent = email;
+  $('tabReview').hidden = !admin;
+  $('appView').hidden = false;
+  showView(location.hash.slice(1));
+  loadFirmware();
+  loadMine();
+  if (admin) loadReview();
+  await loadCatalog();
+  render();
+  startHero();
+} else {
+  alertMsg('Could not load your account. Reload the page to try again.');
 }
-$('login').hidden = true;
-$('appView').hidden = false;
-loadFirmware();
-const me = await fetch('/api/auth/me').then(r => r.ok ? r.json() : null).catch(() => null);
-if (me?.email) { $('who').textContent = me.email; $('submitForm').hidden = false; loadDeveloperArea(); }
-else {
-  document.querySelector('.foot').hidden = true; $('devSignin').hidden = false;
-  addEventListener('hashchange', () => { if (location.hash === '#developers') startDevSignin(); });
-  if (location.hash === '#developers') startDevSignin();
-}
-showView(location.hash.slice(1));
-await loadCatalog(); render(); startHero();

@@ -1,33 +1,71 @@
-// Signed session cookie, issued after Google sign-in.
-// Needs SESSION_SECRET (any long random string) in the Vercel environment.
-const enc = new TextEncoder();
-const SESSION_DAYS = 30;
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
-async function hmac(text) {
-  const secret = process.env.SESSION_SECRET;
-  if (!secret || secret.length < 32) throw new Error('SESSION_SECRET is not set');
-  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  return Buffer.from(await crypto.subtle.sign('HMAC', key, enc.encode(text))).toString('base64url');
+const SESSION = '__Host-gotchi_session';
+const LOGIN = '__Host-gotchi_login';
+const SESSION_SECONDS = 30 * 86400;
+const LOGIN_SECONDS = 10 * 60;
+
+export function authConfigured() {
+  return Boolean(process.env.GOOGLE_CLIENT_ID && process.env.SESSION_SECRET?.length >= 32);
 }
-function same(a, b) {
-  if (a.length !== b.length) return false;
-  let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0;
+
+function cookie(name, value, seconds) {
+  return `${name}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${seconds}`;
 }
-export async function sessionCookie(email) {
-  const exp = Date.now() + SESSION_DAYS * 864e5;
-  const value = `${Buffer.from(email).toString('base64url')}.${exp}.${await hmac(`session|${email}|${exp}`)}`;
-  return `gotchi_session=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}`;
+
+function signature(name, data) {
+  return createHmac('sha256', process.env.SESSION_SECRET).update(`${name}|${data}`).digest('base64url');
 }
-export async function sessionEmail(req) {
-  const cookie = (req.headers.cookie || '').split(/;\s*/).find(c => c.startsWith('gotchi_session='));
-  if (!cookie) return null;
-  const [b64, exp, sig] = cookie.slice('gotchi_session='.length).split('.');
-  if (!b64 || !exp || !sig || Date.now() > +exp) return null;
-  const email = Buffer.from(b64, 'base64url').toString();
-  return same(sig, await hmac(`session|${email}|${exp}`)) ? email : null;
+
+function signedCookie(name, value, seconds) {
+  const data = `${Buffer.from(value).toString('base64url')}.${Date.now() + seconds * 1000}`;
+  return cookie(name, `${data}.${signature(name, data)}`, seconds);
 }
-export async function requireSession(req, res) {
-  const email = await sessionEmail(req).catch(() => null);
-  if (!email) { res.status(401).json({ error: 'Sign in first' }); return null; }
+
+function readCookie(req, name) {
+  if (!authConfigured()) return null;
+  const prefix = `${name}=`;
+  const entry = (req.headers.cookie || '').split(/;\s*/).find(part => part.startsWith(prefix));
+  const match = entry?.slice(prefix.length).match(/^([\w-]+)\.(\d+)\.([\w-]{43})$/);
+  if (!match) return null;
+  const [, encoded, expires, sig] = match;
+  if (Number(expires) <= Date.now()) return null;
+  const expected = signature(name, `${encoded}.${expires}`);
+  if (!timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
+  return Buffer.from(encoded, 'base64url').toString();
+}
+
+export function startLogin(req, res) {
+  const existing = loginNonce(req);
+  if (existing) return existing;
+  const nonce = randomBytes(32).toString('base64url');
+  res.setHeader('Set-Cookie', signedCookie(LOGIN, nonce, LOGIN_SECONDS));
+  return nonce;
+}
+
+export function loginNonce(req) {
+  return readCookie(req, LOGIN);
+}
+
+export function sessionCookie(email) {
+  return signedCookie(SESSION, email, SESSION_SECONDS);
+}
+
+export function clearLogin() {
+  return cookie(LOGIN, '', 0);
+}
+
+export function clearSession() {
+  return cookie(SESSION, '', 0);
+}
+
+export function sessionEmail(req) {
+  return readCookie(req, SESSION);
+}
+
+export function requireSession(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
+  const email = sessionEmail(req);
+  if (!email) res.status(401).json({ error: 'Sign in first' });
   return email;
 }

@@ -136,20 +136,17 @@
   .chipart::after { content:"OS"; position:absolute; inset:9px; display:grid; place-items:center; border-radius:10px; background:var(--ink); color:#fff; font:500 22px var(--display); }
   .foot { color:var(--muted); font:12px var(--mono); text-align:center; padding-top:10px; }
 
-  /* sign-in */
-  #login { min-height:100vh; align-content:center; }
-  #googleBtn, #devGoogleBtn { color-scheme:light; min-height:44px; margin-top:6px; }
-  .loginhero { max-width:820px; width:100%; margin:auto; }
-
   dialog { border:1px solid var(--line); border-radius:16px; background:var(--card); color:var(--text); max-width:380px; }
   dialog::backdrop { background:rgba(17,20,24,.45); }
 
-  @media (max-width:820px) {
+  @media (max-width:1024px) {
     .nav { flex-wrap:wrap; padding:9px 16px; }
     .device { margin-left:auto; }
     .device #devName { display:none; }
     .tabs { order:3; width:100%; margin:0; }
     .tabs a { flex:1; justify-content:center; padding:6px 10px; }
+  }
+  @media (max-width:820px) {
     .wrap { padding:16px 16px 50px; }
     .hero { grid-template-columns:1fr; padding:20px; gap:18px; }
     .stage { order:-1; }
@@ -166,18 +163,6 @@
 </head>
 <body>
 
-<div class="wrap" id="login" hidden>
-  <div class="hero loginhero">
-    <div>
-      <h1>New tricks for your <em>cgotchi</em></h1>
-      <p>Sign in with your Google account to install apps and firmware on your Gotchi.</p>
-      <div id="googleBtn"></div>
-      <small class="meta" id="loginMsg"></small>
-    </div>
-    <div class="stage" aria-hidden="true"><div class="gotchi"><div class="screen">Gotchi</div><div class="keys"><i></i><i></i></div></div></div>
-  </div>
-</div>
-
 <div id="appView" hidden>
   <nav class="nav">
     <a class="logo" href="#apps"><img src="logo.svg" alt="cgotchi" width="2651" height="721"><span>App Store</span></a>
@@ -190,6 +175,7 @@
     <div class="device" id="device">
       <span class="dot" id="dot"></span><span id="devName">No Gotchi connected</span>
       <button class="primary" id="connect">Connect Gotchi</button>
+      <button type="button" id="signout">Sign out</button>
     </div>
   </nav>
 
@@ -265,12 +251,7 @@
     <section class="view" id="view-developers" hidden>
       <h2>Publish your app</h2>
       <div class="devgrid">
-        <div class="panel" id="devSignin" style="margin:0" hidden>
-          <p style="margin-top:0">Made an app for cgotchi? Share it with everyone. Sign in with Google to send it for review.</p>
-          <div id="devGoogleBtn"></div>
-          <small class="meta" id="devSigninMsg"></small>
-        </div>
-        <form class="panel" id="submitForm" style="margin:0" hidden>
+        <form class="panel" id="submitForm" style="margin:0">
           <label class="field">App title<input name="title" required maxlength="60"></label>
           <label class="field">Description<small>What it does and anything people need to use it. At least 20 characters.</small><textarea name="description" required minlength="20" maxlength="2000" rows="4"></textarea></label>
           <label class="field">App file<small>The .bin bundle from the Gotchi CLI, built for xtensa. Up to 3.8 MB.</small><input name="bundle" type="file" accept=".bin,application/octet-stream" required></label>
@@ -296,7 +277,7 @@
       <div id="review"></div>
     </section>
 
-    <div class="foot">Signed in as <span id="who"></span> · <a href="#" id="signout">Sign out</a></div>
+    <div class="foot">Signed in as <span id="who"></span></div>
   </div>
 </div>
 

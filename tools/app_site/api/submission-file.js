@@ -16,6 +16,5 @@ export default async function handler(req, res) {
   if (!data) return res.status(404).json({ error: 'not found' });
   res.setHeader('Content-Type', kind === 'bundle' ? 'application/octet-stream' : meta.coverMime);
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Cache-Control', 'private, no-cache');
   res.status(200).send(data);
 }

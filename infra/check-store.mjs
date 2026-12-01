@@ -1,11 +1,15 @@
 import { createHash } from 'node:crypto';
-import { readFileSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 
 function readJson(file) {
   return JSON.parse(readFileSync(file, 'utf8'));
 }
 
-for (const file of ['index.html', 'logo.svg', '.vercelignore', 'api/file.js']) {
+const publicFiles = ['logo.svg', 'privacy.html', 'sign-in.html', 'sign-in.js', 'terms.html'];
+for (const file of readdirSync('public')) {
+  if (!publicFiles.includes(file)) throw new Error(`Unexpected public store file: ${file}`);
+}
+for (const file of ['index.html', '.vercelignore', 'api/file.js', 'api/site.js', ...publicFiles.map(file => `public/${file}`)]) {
   if (!statSync(file).size) throw new Error(`Empty required store file: ${file}`);
 }
 for (const file of ['app_info.json', 'package.json', 'package-lock.json', 'vercel.json']) {
