@@ -22,6 +22,7 @@ both.
 
 ## Use
 
+- Each press types the text and then presses Enter.
 - Tap a button, or press **VOL-** (button 1) / **VOL+** (button 2).
 - Each Mac types into whatever window has focus.
 
@@ -33,7 +34,7 @@ either Mac, on the same network:
 ```sh
 python3 guest/apps/text-buttons/mac/textbuttons.py                        # show the buttons
 python3 guest/apps/text-buttons/mac/textbuttons.py set 1 "Good morning!"
-python3 guest/apps/text-buttons/mac/textbuttons.py set 2 "git pull\n"      # \n presses Enter
+python3 guest/apps/text-buttons/mac/textbuttons.py set 2 "git pull"        # Enter is pressed after every text
 python3 guest/apps/text-buttons/mac/textbuttons.py name 1 "Greeting"       # label on the button
 python3 guest/apps/text-buttons/mac/textbuttons.py count 4                 # show 4 buttons (1-6)
 python3 guest/apps/text-buttons/mac/textbuttons.py edit                    # asks for each text

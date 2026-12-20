@@ -5,6 +5,7 @@
 // two, for example a Mac mini and a MacBook at once).
 //
 // Controls: tap a button, or press VOL- for button 1 and VOL+ for button 2.
+// Each press types the text and then presses Enter.
 //
 // The texts live on the Gotchi. Change them from either Mac with
 // mac/textbuttons.py, which talks to this App over Wi-Fi (TCP port 7335,
@@ -480,6 +481,9 @@ class TextButtonsApp final {
         typing_ = true;
         typing_button_ = button;
         typing_at_ = 0U;
+        // Every press ends with Enter, unless the text already ends with one.
+        const Text<kMaxText>& text = texts_[button];
+        enter_pending_ = text.length == 0U || text.data[text.length - 1U] != '\n';
         key_down_ = false;
         Sound(text_buttons_sfx::kPress);
         PaintButtons();
@@ -499,6 +503,10 @@ class TextButtonsApp final {
         KeyStroke stroke{};
         while (typing_at_ < text.length && stroke.usage == 0U) {
             stroke = StrokeFor(text.data[typing_at_++]);
+        }
+        if (stroke.usage == 0U && enter_pending_) {
+            enter_pending_ = false;
+            stroke = StrokeFor('\n');
         }
         if (stroke.usage == 0U) {
             StopTyping();
@@ -741,6 +749,7 @@ class TextButtonsApp final {
     bool typing_{};
     uint32_t typing_button_{};
     uint32_t typing_at_{};
+    bool enter_pending_{};
     bool key_down_{};
     KeyStroke held_{};
 };
