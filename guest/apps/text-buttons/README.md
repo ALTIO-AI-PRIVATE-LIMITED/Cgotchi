@@ -1,6 +1,6 @@
 # Text Buttons
 
-Two big buttons on the CGotchi. Each one types a saved text, as a Bluetooth keyboard, into every computer
+Big buttons on the CGotchi (two by default, up to six). Each one types a saved text, as a Bluetooth keyboard, into every computer
 paired with the Gotchi. Two computers can be connected at the same time (for example a Mac mini and a
 MacBook), and a press types into both.
 
@@ -22,7 +22,7 @@ both.
 
 ## Use
 
-- Tap button 1 or 2, or press **VOL-** (button 1) / **VOL+** (button 2).
+- Tap a button, or press **VOL-** (button 1) / **VOL+** (button 2).
 - Each Mac types into whatever window has focus.
 
 ## Change the texts from a Mac
@@ -31,10 +31,11 @@ The Gotchi must be on Wi-Fi (its address shows at the bottom of the screen) with
 either Mac, on the same network:
 
 ```sh
-python3 guest/apps/text-buttons/mac/textbuttons.py                        # show both buttons
+python3 guest/apps/text-buttons/mac/textbuttons.py                        # show the buttons
 python3 guest/apps/text-buttons/mac/textbuttons.py set 1 "Good morning!"
 python3 guest/apps/text-buttons/mac/textbuttons.py set 2 "git pull\n"      # \n presses Enter
 python3 guest/apps/text-buttons/mac/textbuttons.py name 1 "Greeting"       # label on the button
+python3 guest/apps/text-buttons/mac/textbuttons.py count 4                 # show 4 buttons (1-6)
 python3 guest/apps/text-buttons/mac/textbuttons.py edit                    # asks for each text
 ```
 

@@ -114,6 +114,9 @@ class Gotchi:
         return rows
 
 
+BUTTONS = [str(n) for n in range(1, 7)]
+
+
 def encode(text: str) -> str:
     # Real line breaks and tabs (e.g. from $'...' in the shell) become escapes;
     # \n, \t and \\ typed by hand pass through as they are.
@@ -129,20 +132,25 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--host", help="Gotchi IP address (shown on its screen)")
     sub = parser.add_subparsers(dest="action")
-    sub.add_parser("show", help="show both buttons (default)")
+    sub.add_parser("show", help="show the buttons (default)")
+    count_parser = sub.add_parser("count", help="set how many buttons the Gotchi shows (1-6)")
+    count_parser.add_argument("number", choices=BUTTONS)
     set_parser = sub.add_parser("set", help="change a button's text")
-    set_parser.add_argument("button", choices=["1", "2"])
+    set_parser.add_argument("button", choices=BUTTONS)
     set_parser.add_argument("text", nargs="+")
     name_parser = sub.add_parser("name", help="change a button's label")
-    name_parser.add_argument("button", choices=["1", "2"])
+    name_parser.add_argument("button", choices=BUTTONS)
     name_parser.add_argument("label", nargs="+")
     press_parser = sub.add_parser("press", help="type a button's text now")
-    press_parser.add_argument("button", choices=["1", "2"])
+    press_parser.add_argument("button", choices=BUTTONS)
     sub.add_parser("edit", help="type new texts at prompts")
     args = parser.parse_args()
 
     gotchi = Gotchi(args.host)
-    if args.action == "set":
+    if args.action == "count":
+        gotchi.command(f"COUNT {args.number}")
+        print(f"The Gotchi now shows {args.number} button(s).")
+    elif args.action == "set":
         gotchi.command(f"SET {args.button} {encode(' '.join(args.text))}")
         print(f"Button {args.button} updated.")
     elif args.action == "name":

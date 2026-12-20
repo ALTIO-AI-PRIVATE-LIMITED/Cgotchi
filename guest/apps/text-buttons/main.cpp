@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// Text Buttons: two big buttons that each type a saved text, as a Bluetooth
+// Text Buttons: big buttons (two by default, up to six) that each type a saved text, as a Bluetooth
 // keyboard ("CGotchi"), into every computer paired with the Gotchi (up to
 // two, for example a Mac mini and a MacBook at once).
 //
@@ -9,7 +9,8 @@
 // The texts live on the Gotchi. Change them from either Mac with
 // mac/textbuttons.py, which talks to this App over Wi-Fi (TCP port 7335,
 // advertised as _cgotchi-text._tcp). Line protocol, one command per line:
-//   GET                  -> "1\t<name>\t<text>", "2\t<name>\t<text>", "END"
+//   GET                  -> "<n>\t<name>\t<text>" per button, then "END"
+//   COUNT <n>            -> "OK"   (1..6 buttons; texts of removed buttons are kept)
 //   SET <n> <text>       -> "OK"   (\n in the text is Enter, \t Tab, \\ a backslash)
 //   NAME <n> <label>     -> "OK"
 //   PRESS <n>            -> "OK"   (types it now, as if the button was tapped)
@@ -38,20 +39,25 @@ constexpr Color kMuted = Color::Rgb(150U, 158U, 172U);
 constexpr Color kGood = Color::Rgb(72U, 200U, 120U);
 constexpr Color kWarn = Color::Rgb(250U, 166U, 26U);
 constexpr Color kActive = Color::Rgb(240U, 72U, 88U);
-constexpr std::array<Color, 2U> kButtonColors{Color::Rgb(64U, 120U, 255U), Color::Rgb(150U, 90U, 240U)};
+constexpr std::array<Color, 6U> kButtonColors{Color::Rgb(64U, 120U, 255U), Color::Rgb(150U, 90U, 240U),
+                                              Color::Rgb(0U, 160U, 150U),  Color::Rgb(236U, 120U, 40U),
+                                              Color::Rgb(220U, 70U, 150U), Color::Rgb(60U, 170U, 80U)};
 
 constexpr uint16_t kPort = 7335U;
-constexpr uint32_t kButtonCount = 2U;
+constexpr uint32_t kMaxButtons = 6U;
+constexpr uint32_t kDefaultCount = 2U;
 constexpr uint32_t kMaxText = 600U;
 constexpr uint32_t kMaxName = 24U;
-constexpr uint32_t kPreviewChars = 17U;
+constexpr uint32_t kMaxPreviewChars = 40U;
 // One key report every tick: press, then release.
 constexpr uint64_t kTypeTickMs = 12U;
 
-constexpr std::array<const char*, kButtonCount> kDefaultNames{"Button 1", "Button 2"};
-constexpr std::array<const char*, kButtonCount> kDefaultTexts{"Hello from CGotchi!", "Thanks, talk soon."};
-constexpr std::array<const char*, kButtonCount> kTextKeys{"text1", "text2"};
-constexpr std::array<const char*, kButtonCount> kNameKeys{"name1", "name2"};
+constexpr std::array<const char*, kMaxButtons> kDefaultNames{"Button 1", "Button 2", "Button 3",
+                                                             "Button 4", "Button 5", "Button 6"};
+constexpr std::array<const char*, kMaxButtons> kDefaultTexts{"Hello from CGotchi!", "Thanks, talk soon.", "", "", "",
+                                                             ""};
+constexpr std::array<const char*, kMaxButtons> kTextKeys{"text1", "text2", "text3", "text4", "text5", "text6"};
+constexpr std::array<const char*, kMaxButtons> kNameKeys{"name1", "name2", "name3", "name4", "name5", "name6"};
 
 uint32_t Length(const char* text) {
     uint32_t length = 0U;
@@ -202,6 +208,18 @@ KeyStroke StrokeFor(char c) {
     }
 }
 
+constexpr int32_t kMargin = 8;
+
+// One on-screen button; hidden when it is past the current count.
+struct Cell final {
+    micropixel::ContainerNode box;
+    micropixel::RoundedRectNode shape;
+    micropixel::LabelNode number;
+    micropixel::LabelNode name;
+    std::array<micropixel::LabelNode, 2U> preview{};
+    Rect rect{};
+};
+
 class TextButtonsApp final {
    public:
     explicit TextButtonsApp(micropixel::Application& app)
@@ -260,7 +278,11 @@ class TextButtonsApp final {
     // ---- Texts ----
 
     void LoadTexts() {
-        for (uint32_t index = 0U; index < kButtonCount; ++index) {
+        count_ = storage_.GetU32Or("count", kDefaultCount);
+        if (count_ < 1U || count_ > kMaxButtons) {
+            count_ = kDefaultCount;
+        }
+        for (uint32_t index = 0U; index < kMaxButtons; ++index) {
             Load(kTextKeys[index], texts_[index], kDefaultTexts[index]);
             Load(kNameKeys[index], names_[index], kDefaultNames[index]);
         }
@@ -289,71 +311,123 @@ class TextButtonsApp final {
     void BuildUi() {
         width_ = static_cast<int32_t>(info_.width());
         height_ = static_cast<int32_t>(info_.height());
-        const int32_t margin = 8;
-        (void)scene_.CreateLabel({margin, 6}, "Text Buttons", kText, SystemFont::kMedium).value();
+        (void)scene_.CreateLabel({kMargin, 6}, "Text Buttons", kText, SystemFont::kMedium).value();
         link_ = scene_.CreateLabel({width_ - 96, 8}, "PAIR", kWarn, SystemFont::kSmall).value();
+        const auto sample = app_.renderer().MeasureText("abcdefghijklmnopqrstuvwxyz", SystemFont::kSmall);
+        char_width_ = sample && sample->width > 0U ? static_cast<int32_t>(sample->width) / 26 + 1 : 8;
 
-        const int32_t top = 32;
-        const int32_t button_width = (width_ - margin * 3) / 2;
-        const int32_t button_height = height_ - top - 44;
-        for (uint32_t index = 0U; index < kButtonCount; ++index) {
-            const int32_t x = margin + static_cast<int32_t>(index) * (button_width + margin);
-            buttons_[index] = Rect{x, top, button_width, button_height};
+        for (uint32_t index = 0U; index < kMaxButtons; ++index) {
+            Cell& cell = cells_[index];
+            cell.box = scene_.CreateContainer().value();
             micropixel::RoundedRectStyle style{};
             style.fill = kButtonColors[index];
             style.stroke = Color::Mix(Color::White(), kButtonColors[index], 90U);
-            style.radius = 16U;
+            style.radius = 14U;
             style.stroke_width = 3U;
-            shapes_[index] = scene_.CreateRoundedRect(buttons_[index], style).value();
-            (void)scene_.CreateLabel({x + 10, top + 8}, index == 0U ? "1" : "2", Color::White(), SystemFont::kTitle)
-                .value();
-            name_labels_[index] =
-                scene_.CreateLabel({x + 10, top + button_height / 2 - 14}, " ", Color::White(), SystemFont::kMedium)
-                    .value();
-            preview_labels_[0][index] =
-                scene_.CreateLabel({x + 10, top + button_height - 44}, " ", kText, SystemFont::kSmall).value();
-            preview_labels_[1][index] =
-                scene_.CreateLabel({x + 10, top + button_height - 24}, " ", kText, SystemFont::kSmall).value();
+            cell.shape = cell.box.CreateRoundedRect({0, 0, 10, 10}, style).value();
+            const char number[2] = {static_cast<char>('1' + index), '\0'};
+            cell.number = cell.box.CreateLabel({8, 6}, number, Color::White(), SystemFont::kTitle).value();
+            cell.name = cell.box.CreateLabel({8, 40}, " ", Color::White(), SystemFont::kMedium).value();
+            cell.preview[0] = cell.box.CreateLabel({8, 60}, " ", kText, SystemFont::kSmall).value();
+            cell.preview[1] = cell.box.CreateLabel({8, 78}, " ", kText, SystemFont::kSmall).value();
         }
-        hint_ = scene_.CreateLabel({margin, height_ - 36}, "Tap a button, or VOL- / VOL+", kMuted, SystemFont::kSmall)
+        hint_ = scene_.CreateLabel({kMargin, height_ - 36}, "Tap a button, or VOL- / VOL+", kMuted, SystemFont::kSmall)
                     .value();
-        wifi_ = scene_.CreateLabel({margin, height_ - 18}, " ", kMuted, SystemFont::kSmall).value();
+        wifi_ = scene_.CreateLabel({kMargin, height_ - 18}, " ", kMuted, SystemFont::kSmall).value();
+        Layout();
+    }
+
+    // Grid for the current count: 1-2 side by side, 3-4 in 2x2, 5-6 in 3x2.
+    void Layout() {
+        const uint32_t columns = count_ <= 2U ? count_ : (count_ <= 4U ? 2U : 3U);
+        const uint32_t rows = (count_ + columns - 1U) / columns;
+        const int32_t top = 30;
+        const int32_t area_height = height_ - top - 42;
+        const int32_t cell_width = (width_ - kMargin * static_cast<int32_t>(columns + 1U)) / static_cast<int32_t>(columns);
+        const int32_t cell_height =
+            (area_height - kMargin * static_cast<int32_t>(rows - 1U)) / static_cast<int32_t>(rows);
+        const bool small = rows > 1U;
+        for (uint32_t index = 0U; index < kMaxButtons; ++index) {
+            Cell& cell = cells_[index];
+            if (index >= count_) {
+                cell.box.SetVisible(false);
+                cell.rect = {};
+                continue;
+            }
+            const int32_t x = kMargin + static_cast<int32_t>(index % columns) * (cell_width + kMargin);
+            const int32_t y = top + static_cast<int32_t>(index / columns) * (cell_height + kMargin);
+            cell.rect = Rect{x, y, cell_width, cell_height};
+            cell.box.SetVisible(true);
+            cell.box.SetTranslation({x, y});
+            cell.shape.SetRect({0, 0, cell_width, cell_height});
+            cell.number.SetFont(small ? SystemFont::kMedium : SystemFont::kTitle);
+            cell.number.SetPosition({8, small ? 4 : 8});
+            cell.name.SetFont(small ? SystemFont::kSmall : SystemFont::kMedium);
+            cell.name.SetPosition(small ? Point{30, 6} : Point{10, cell_height / 2 - 14});
+            cell.preview[0].SetPosition({8, small ? cell_height - 40 : cell_height - 44});
+            cell.preview[1].SetPosition({8, small ? cell_height - 22 : cell_height - 24});
+        }
+        preview_chars_ = static_cast<uint32_t>((cell_width - 16) / char_width_);
+        if (preview_chars_ > kMaxPreviewChars) {
+            preview_chars_ = kMaxPreviewChars;
+        }
         ShowTexts();
     }
 
-    void ShowTexts() {
-        for (uint32_t index = 0U; index < kButtonCount; ++index) {
-            name_labels_[index].SetText(names_[index].length > 0U ? names_[index].data : " ");
-            // Two lines of the text; Enter and Tab show as spaces.
-            const Text<kMaxText>& text = texts_[index];
-            for (uint32_t line = 0U; line < 2U; ++line) {
-                Text<kPreviewChars + 3U> preview;
-                const uint32_t start = line * kPreviewChars;
-                for (uint32_t at = start; at < text.length && at < start + kPreviewChars; ++at) {
-                    const char c = text.data[at];
-                    preview.Append(c == '\n' || c == '\t' ? ' ' : c);
-                }
-                if (line == 1U && text.length > start + kPreviewChars) {
-                    preview.Append("...");
-                }
-                preview_labels_[line][index].SetText(preview.length > 0U ? preview.data : " ");
+    // Takes up to `limit` characters from `text` at `at`, breaking after the
+    // last space when the line is full, so words are not cut in half.
+    static uint32_t TakeLine(const char* text, uint32_t length, uint32_t at, uint32_t limit, Text<kMaxPreviewChars + 3U>& out) {
+        out.Set("");
+        while (at < length && text[at] == ' ') {
+            ++at;
+        }
+        uint32_t end = at + limit < length ? at + limit : length;
+        if (end < length && text[end] != ' ') {
+            uint32_t space = end;
+            while (space > at && text[space] != ' ') {
+                --space;
             }
+            if (space > at) {
+                end = space;
+            }
+        }
+        for (uint32_t index = at; index < end; ++index) {
+            const char c = text[index];
+            out.Append(c == '\n' || c == '\t' ? ' ' : c);
+        }
+        return end;
+    }
+
+    void ShowTexts() {
+        for (uint32_t index = 0U; index < count_; ++index) {
+            Cell& cell = cells_[index];
+            cell.name.SetText(names_[index].length > 0U ? names_[index].data : " ");
+            const Text<kMaxText>& text = texts_[index];
+            Text<kMaxPreviewChars + 3U> line;
+            uint32_t at = TakeLine(text.data, text.length, 0U, preview_chars_, line);
+            cell.preview[0].SetText(line.length > 0U ? line.data : (text.length == 0U ? "(empty)" : " "));
+            const uint32_t room = preview_chars_ > 3U ? preview_chars_ - 3U : preview_chars_;
+            const uint32_t next = TakeLine(text.data, text.length, at, room, line);
+            if (next < text.length) {
+                line.Append("...");
+            }
+            cell.preview[1].SetText(line.length > 0U ? line.data : " ");
         }
         PaintButtons();
     }
 
     void PaintButtons() {
-        for (uint32_t index = 0U; index < kButtonCount; ++index) {
+        for (uint32_t index = 0U; index < count_; ++index) {
             const bool active = typing_ && typing_button_ == index;
-            shapes_[index].SetFillColor(active ? kActive : kButtonColors[index]);
-            shapes_[index].SetOpacity(typing_ && !active ? 120U : 255U);
+            cells_[index].shape.SetFillColor(active ? kActive : kButtonColors[index]);
+            cells_[index].shape.SetOpacity(typing_ && !active ? 120U : 255U);
         }
         Present();
     }
 
     [[nodiscard]] std::optional<uint32_t> ButtonAt(Point point) const {
-        for (uint32_t index = 0U; index < kButtonCount; ++index) {
-            const Rect& rect = buttons_[index];
+        for (uint32_t index = 0U; index < count_; ++index) {
+            const Rect& rect = cells_[index].rect;
             if (point.x >= rect.x && point.x < rect.x + rect.width && point.y >= rect.y &&
                 point.y < rect.y + rect.height) {
                 return index;
@@ -393,7 +467,7 @@ class TextButtonsApp final {
         if (typing_) {
             return;
         }
-        if (!connected_ || texts_[button].length == 0U) {
+        if (button >= count_ || !connected_ || texts_[button].length == 0U) {
             Sound(text_buttons_sfx::kFail);
             return;
         }
@@ -542,8 +616,8 @@ class TextButtonsApp final {
     }
 
     // "<n> rest": returns the button index and points `rest` past the space.
-    static std::optional<uint32_t> ParseButton(const char* args, const char*& rest) {
-        if ((args[0] != '1' && args[0] != '2') || (args[1] != ' ' && args[1] != '\0')) {
+    [[nodiscard]] std::optional<uint32_t> ParseButton(const char* args, const char*& rest) const {
+        if (args[0] < '1' || args[0] > static_cast<char>('0' + count_) || (args[1] != ' ' && args[1] != '\0')) {
             return std::nullopt;
         }
         rest = args[1] == ' ' ? args + 2 : args + 1;
@@ -568,7 +642,7 @@ class TextButtonsApp final {
         const char* rest = nullptr;
         if (StartsWith(line, "GET")) {
             Text<kMaxText * 2U + kMaxName + 8U> out;
-            for (uint32_t index = 0U; index < kButtonCount; ++index) {
+            for (uint32_t index = 0U; index < count_; ++index) {
                 out.Set("");
                 out.AppendNumber(index + 1U);
                 out.Append('\t');
@@ -590,10 +664,22 @@ class TextButtonsApp final {
                 Reply(out.data);
             }
             Reply("END\n");
+        } else if (StartsWith(line, "COUNT ")) {
+            const char c = line[6];
+            if (c < '1' || c > static_cast<char>('0' + kMaxButtons) || line[7] != '\0' || typing_) {
+                Reply(typing_ ? "ERR busy\n" : "ERR use: COUNT 1..6\n");
+                return;
+            }
+            count_ = static_cast<uint32_t>(c - '0');
+            if (!storage_.SetU32("count", count_)) {
+                app_.log().Warning("could not save button count");
+            }
+            Layout();
+            Reply("OK\n");
         } else if (StartsWith(line, "SET ")) {
             const auto button = ParseButton(line + 4, rest);
             if (!button || typing_) {
-                Reply(typing_ ? "ERR busy\n" : "ERR use: SET 1 <text>\n");
+                Reply(typing_ ? "ERR busy\n" : "ERR use: SET <button> <text>\n");
                 return;
             }
             Unescape(rest, texts_[*button]);
@@ -604,7 +690,7 @@ class TextButtonsApp final {
         } else if (StartsWith(line, "NAME ")) {
             const auto button = ParseButton(line + 5, rest);
             if (!button) {
-                Reply("ERR use: NAME 1 <label>\n");
+                Reply("ERR use: NAME <button> <label>\n");
                 return;
             }
             names_[*button].Set(rest);
@@ -614,7 +700,7 @@ class TextButtonsApp final {
         } else if (StartsWith(line, "PRESS ")) {
             const auto button = ParseButton(line + 6, rest);
             if (!button || !connected_) {
-                Reply(connected_ ? "ERR use: PRESS 1\n" : "ERR keyboard not connected\n");
+                Reply(connected_ ? "ERR use: PRESS <button>\n" : "ERR keyboard not connected\n");
                 return;
             }
             Press(*button);
@@ -640,12 +726,12 @@ class TextButtonsApp final {
     micropixel::LabelNode link_;
     micropixel::LabelNode hint_;
     micropixel::LabelNode wifi_;
-    std::array<micropixel::RoundedRectNode, kButtonCount> shapes_{};
-    std::array<micropixel::LabelNode, kButtonCount> name_labels_{};
-    std::array<std::array<micropixel::LabelNode, kButtonCount>, 2U> preview_labels_{};
-    std::array<Rect, kButtonCount> buttons_{};
-    std::array<Text<kMaxText>, kButtonCount> texts_{};
-    std::array<Text<kMaxName>, kButtonCount> names_{};
+    std::array<Cell, kMaxButtons> cells_{};
+    std::array<Text<kMaxText>, kMaxButtons> texts_{};
+    std::array<Text<kMaxName>, kMaxButtons> names_{};
+    uint32_t count_{kDefaultCount};
+    uint32_t preview_chars_{16U};
+    int32_t char_width_{8};
     Text<kMaxText * 2U + 16U> line_;
     int32_t width_{};
     int32_t height_{};
