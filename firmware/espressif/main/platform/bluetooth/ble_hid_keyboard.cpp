@@ -31,6 +31,8 @@ constexpr uint8_t kFirstModifier = 0xE0U;  // Left Control.
 constexpr uint8_t kLastModifier = 0xE7U;   // Right GUI.
 constexpr uint8_t kHighestUsage = 0x73U;   // F24, the descriptor's usage maximum.
 constexpr uint16_t kHidServiceUuid = 0x1812U;
+constexpr uint16_t kReportReferenceUuid = 0x2908U;
+constexpr uint8_t kInputReportType = 1U;
 
 // clang-format off
 constexpr uint8_t kReportMap[] = {
@@ -146,16 +148,35 @@ void HidEvent(void*, esp_event_base_t, int32_t id, void* event_data) {
         case ESP_HIDD_START_EVENT:
             active_keyboard->OnHidStarted();
             break;
-        case ESP_HIDD_CONNECT_EVENT:
-            if (param->connect.status == ESP_OK) {
-                active_keyboard->OnConnected(param->connect.dev);
-            }
-            break;
-        case ESP_HIDD_DISCONNECT_EVENT:
-            active_keyboard->OnDisconnected();
-            break;
         default:
+            // esp_hidd tracks a single connection; links are followed in GapEvent.
+            (void)param;
             break;
+    }
+}
+
+// esp_hidd learns report handles from the GATT registration callback and
+// keeps them private. This wrapper runs its callback first, then records the
+// input report handles too, so reports can go to more than one connection.
+void (*hidd_register_callback)(ble_gatt_register_ctxt*, void*) = nullptr;
+
+void RegisterGatt(ble_gatt_register_ctxt* context, void* argument) {
+    if (hidd_register_callback != nullptr) {
+        hidd_register_callback(context, argument);
+    }
+    if (active_keyboard == nullptr || context->op != BLE_GATT_REGISTER_OP_DSC ||
+        ble_uuid_u16(context->dsc.dsc_def->uuid) != kReportReferenceUuid || context->dsc.dsc_def->arg == nullptr) {
+        return;
+    }
+    os_mbuf* value = nullptr;
+    if (ble_att_svr_read_local(context->dsc.handle, &value) != 0) {
+        return;
+    }
+    uint8_t reference[2] = {};  // Report ID, report type.
+    const int status = ble_hs_mbuf_to_flat(value, reference, sizeof(reference), nullptr);
+    os_mbuf_free_chain(value);
+    if (status == 0 && reference[1] == kInputReportType) {
+        active_keyboard->OnInputReport(reference[0], *static_cast<const uint16_t*>(context->dsc.dsc_def->arg));
     }
 }
 
@@ -179,6 +200,9 @@ int GapEvent(ble_gap_event* event, void*) {
             return 0;
         case BLE_GAP_EVENT_DISCONNECT:
             ESP_LOGI(kTag, "link down: reason=0x%x", event->disconnect.reason);
+            if (active_keyboard != nullptr) {
+                active_keyboard->OnUnlink(event->disconnect.conn.conn_handle);
+            }
             return 0;
         case BLE_GAP_EVENT_ENC_CHANGE:
             ESP_LOGI(kTag, "encryption: status=%d", event->enc_change.status);
@@ -285,6 +309,8 @@ int32_t BleHidKeyboard::Start() {
         return MICROPIXEL_STATUS_INTERNAL;
     }
     hid_device_ = device;
+    hidd_register_callback = ble_hs_cfg.gatts_register_cb;
+    ble_hs_cfg.gatts_register_cb = RegisterGatt;
     pairing_characteristics[0].uuid = &kPairingCharacteristicUuid.u;
     pairing_characteristics[0].access_cb = ReadPairingCharacteristic;
     pairing_characteristics[0].flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_READ_ENC;
@@ -327,22 +353,19 @@ int32_t BleHidKeyboard::Key(uint8_t usage, bool pressed, uint32_t flags) {
         std::fill(end, keys_.end(), uint8_t{0U});
     }
 
-    auto* device = static_cast<esp_hidd_dev_t*>(hid_device_);
-    if ((flags_.load(std::memory_order_acquire) & MICROPIXEL_HID_KEYBOARD_STATE_CONNECTED) == 0U || device == nullptr) {
+    if ((flags_.load(std::memory_order_acquire) & MICROPIXEL_HID_KEYBOARD_STATE_CONNECTED) == 0U) {
         return MICROPIXEL_STATUS_CLOSED;
     }
     if ((flags & MICROPIXEL_HID_KEYBOARD_KEY_APPLE_FN) != 0U) {
-        uint8_t fn_report[1] = {static_cast<uint8_t>(pressed ? 1U : 0U)};
-        const esp_err_t error = esp_hidd_dev_input_set(device, 0U, kAppleFnReportId, fn_report, sizeof(fn_report));
-        if (error != ESP_OK) {
-            ESP_LOGW(kTag, "Fn report failed: %s", esp_err_to_name(error));
+        const uint8_t fn_report[1] = {static_cast<uint8_t>(pressed ? 1U : 0U)};
+        if (!SendInput(kAppleFnReportId, fn_report, sizeof(fn_report))) {
+            ESP_LOGW(kTag, "Fn report failed");
         }
     }
     uint8_t report[8] = {modifiers_};
     std::copy(keys_.begin(), keys_.end(), report + 2);
-    const esp_err_t error = esp_hidd_dev_input_set(device, 0U, kKeyboardReportId, report, sizeof(report));
-    if (error != ESP_OK) {
-        ESP_LOGW(kTag, "keyboard report failed: %s", esp_err_to_name(error));
+    if (!SendInput(kKeyboardReportId, report, sizeof(report))) {
+        ESP_LOGW(kTag, "keyboard report failed");
         return MICROPIXEL_STATUS_INTERNAL;
     }
     return MICROPIXEL_STATUS_OK;
@@ -352,15 +375,13 @@ int32_t BleHidKeyboard::Consumer(uint16_t usage, bool pressed) {
     if (usage == 0U || usage > 0x3FFU) {
         return MICROPIXEL_STATUS_INVALID_ARGUMENT;
     }
-    auto* device = static_cast<esp_hidd_dev_t*>(hid_device_);
-    if ((flags_.load(std::memory_order_acquire) & MICROPIXEL_HID_KEYBOARD_STATE_CONNECTED) == 0U || device == nullptr) {
+    if ((flags_.load(std::memory_order_acquire) & MICROPIXEL_HID_KEYBOARD_STATE_CONNECTED) == 0U) {
         return MICROPIXEL_STATUS_CLOSED;
     }
     const uint16_t value = pressed ? usage : 0U;
-    uint8_t report[2] = {static_cast<uint8_t>(value & 0xFFU), static_cast<uint8_t>(value >> 8U)};
-    const esp_err_t error = esp_hidd_dev_input_set(device, 0U, kConsumerReportId, report, sizeof(report));
-    if (error != ESP_OK) {
-        ESP_LOGW(kTag, "consumer report failed: %s", esp_err_to_name(error));
+    const uint8_t report[2] = {static_cast<uint8_t>(value & 0xFFU), static_cast<uint8_t>(value >> 8U)};
+    if (!SendInput(kConsumerReportId, report, sizeof(report))) {
+        ESP_LOGW(kTag, "consumer report failed");
         return MICROPIXEL_STATUS_INTERNAL;
     }
     return MICROPIXEL_STATUS_OK;
@@ -370,15 +391,13 @@ int32_t BleHidKeyboard::Mouse(uint8_t buttons, int8_t dx, int8_t dy, int8_t whee
     if ((buttons & ~0x07U) != 0U) {
         return MICROPIXEL_STATUS_INVALID_ARGUMENT;
     }
-    auto* device = static_cast<esp_hidd_dev_t*>(hid_device_);
-    if ((flags_.load(std::memory_order_acquire) & MICROPIXEL_HID_KEYBOARD_STATE_CONNECTED) == 0U || device == nullptr) {
+    if ((flags_.load(std::memory_order_acquire) & MICROPIXEL_HID_KEYBOARD_STATE_CONNECTED) == 0U) {
         return MICROPIXEL_STATUS_CLOSED;
     }
-    uint8_t report[5] = {buttons, static_cast<uint8_t>(dx), static_cast<uint8_t>(dy), static_cast<uint8_t>(wheel),
-                         static_cast<uint8_t>(pan)};
-    const esp_err_t error = esp_hidd_dev_input_set(device, 0U, kMouseReportId, report, sizeof(report));
-    if (error != ESP_OK) {
-        ESP_LOGW(kTag, "mouse report failed: %s", esp_err_to_name(error));
+    const uint8_t report[5] = {buttons, static_cast<uint8_t>(dx), static_cast<uint8_t>(dy), static_cast<uint8_t>(wheel),
+                               static_cast<uint8_t>(pan)};
+    if (!SendInput(kMouseReportId, report, sizeof(report))) {
+        ESP_LOGW(kTag, "mouse report failed");
         return MICROPIXEL_STATUS_INTERNAL;
     }
     return MICROPIXEL_STATUS_OK;
@@ -393,38 +412,102 @@ int32_t BleHidKeyboard::ForgetBonds() {
         ESP_LOGW(kTag, "bond erase failed: %d", status);
         return MICROPIXEL_STATUS_INTERNAL;
     }
-    const uint16_t connection = connection_.load();
     // Disconnecting re-arms advertising; with no link, advertise now.
-    if (connection == BLE_HS_CONN_HANDLE_NONE ||
-        ble_gap_terminate(connection, BLE_ERR_REM_USER_CONN_TERM) != 0) {
+    bool terminated = false;
+    for (auto& slot : connections_) {
+        const uint16_t connection = slot.load();
+        if (connection != BLE_HS_CONN_HANDLE_NONE && ble_gap_terminate(connection, BLE_ERR_REM_USER_CONN_TERM) == 0) {
+            terminated = true;
+        }
+    }
+    if (!terminated) {
         Advertise();
     }
     ESP_LOGI(kTag, "bonds erased");
     return MICROPIXEL_STATUS_OK;
 }
 
-void BleHidKeyboard::OnLink(uint16_t connection) { connection_ = connection; }
+// Link events arrive on the NimBLE host task only.
+void BleHidKeyboard::OnLink(uint16_t connection) {
+    // A connection ends advertising; the free slot count decides whether to resume.
+    flags_.fetch_and(~static_cast<uint32_t>(MICROPIXEL_HID_KEYBOARD_STATE_ADVERTISING), std::memory_order_acq_rel);
+    for (auto& slot : connections_) {
+        if (slot.load() == connection) {
+            break;
+        }
+        uint16_t free = BLE_HS_CONN_HANDLE_NONE;
+        if (slot.compare_exchange_strong(free, connection)) {
+            break;
+        }
+    }
+    PublishLinks();
+}
+
+void BleHidKeyboard::OnUnlink(uint16_t connection) {
+    for (auto& slot : connections_) {
+        uint16_t expected = connection;
+        (void)slot.compare_exchange_strong(expected, BLE_HS_CONN_HANDLE_NONE);
+    }
+    PublishLinks();
+}
+
+void BleHidKeyboard::OnInputReport(uint8_t report_id, uint16_t value_handle) {
+    if (report_id < input_handles_.size()) {
+        input_handles_[report_id] = value_handle;
+    }
+}
+
+// Sets CONNECTED from the slots and advertises while one is free, so a second
+// computer can connect (or the first can come back).
+void BleHidKeyboard::PublishLinks() {
+    uint32_t linked = 0U;
+    for (const auto& slot : connections_) {
+        linked += slot.load() != BLE_HS_CONN_HANDLE_NONE ? 1U : 0U;
+    }
+    if (linked > 0U) {
+        flags_.fetch_or(MICROPIXEL_HID_KEYBOARD_STATE_CONNECTED, std::memory_order_acq_rel);
+    } else {
+        flags_.fetch_and(~static_cast<uint32_t>(MICROPIXEL_HID_KEYBOARD_STATE_CONNECTED), std::memory_order_acq_rel);
+    }
+    ESP_LOGI(kTag, "%u of %u computers connected", static_cast<unsigned>(linked), static_cast<unsigned>(kMaxHosts));
+    if (linked < kMaxHosts) {
+        Advertise();
+    }
+}
+
+bool BleHidKeyboard::SendInput(uint8_t report_id, const uint8_t* data, uint16_t length) {
+    const uint16_t handle = report_id < input_handles_.size() ? input_handles_[report_id].load() : 0U;
+    if (handle == 0U) {
+        // Handles were not learnt: fall back to esp_hidd, which reaches its latest connection only.
+        auto* device = static_cast<esp_hidd_dev_t*>(hid_device_);
+        return device != nullptr &&
+               esp_hidd_dev_input_set(device, 0U, report_id, const_cast<uint8_t*>(data), length) == ESP_OK;
+    }
+    bool delivered = false;
+    for (const auto& slot : connections_) {
+        const uint16_t connection = slot.load();
+        if (connection == BLE_HS_CONN_HANDLE_NONE) {
+            continue;
+        }
+        os_mbuf* report = ble_hs_mbuf_from_flat(data, length);
+        if (report == nullptr) {
+            continue;
+        }
+        // The stack frees `report` whether or not the notification goes out.
+        delivered = ble_gatts_notify_custom(connection, handle, report) == 0 || delivered;
+    }
+    return delivered;
+}
 
 void BleHidKeyboard::OnHidStarted() { Advertise(); }
 
-void BleHidKeyboard::OnConnected(void* device) {
-    hid_device_ = device;
-    flags_.fetch_and(~static_cast<uint32_t>(MICROPIXEL_HID_KEYBOARD_STATE_ADVERTISING), std::memory_order_acq_rel);
-    flags_.fetch_or(MICROPIXEL_HID_KEYBOARD_STATE_CONNECTED, std::memory_order_acq_rel);
-    ESP_LOGI(kTag, "connected");
-}
-
-void BleHidKeyboard::OnDisconnected() {
-    connection_ = BLE_HS_CONN_HANDLE_NONE;
-    flags_.fetch_and(~static_cast<uint32_t>(MICROPIXEL_HID_KEYBOARD_STATE_CONNECTED), std::memory_order_acq_rel);
-    ESP_LOGI(kTag, "disconnected; advertising again");
-    Advertise();
-}
-
 void BleHidKeyboard::OnAdvertisingStopped() {
     flags_.fetch_and(~static_cast<uint32_t>(MICROPIXEL_HID_KEYBOARD_STATE_ADVERTISING), std::memory_order_acq_rel);
-    if ((flags_.load(std::memory_order_acquire) & MICROPIXEL_HID_KEYBOARD_STATE_CONNECTED) == 0U) {
-        Advertise();
+    for (const auto& slot : connections_) {
+        if (slot.load() == BLE_HS_CONN_HANDLE_NONE) {
+            Advertise();
+            return;
+        }
     }
 }
 
@@ -487,11 +570,13 @@ int32_t BleHidKeyboard::Consumer(uint16_t, bool) { return MICROPIXEL_STATUS_UNSU
 int32_t BleHidKeyboard::Mouse(uint8_t, int8_t, int8_t, int8_t, int8_t) { return MICROPIXEL_STATUS_UNSUPPORTED; }
 int32_t BleHidKeyboard::ForgetBonds() { return MICROPIXEL_STATUS_UNSUPPORTED; }
 void BleHidKeyboard::OnLink(uint16_t) {}
+void BleHidKeyboard::OnUnlink(uint16_t) {}
+void BleHidKeyboard::OnInputReport(uint8_t, uint16_t) {}
 void BleHidKeyboard::OnHidStarted() {}
-void BleHidKeyboard::OnConnected(void*) {}
-void BleHidKeyboard::OnDisconnected() {}
 void BleHidKeyboard::OnAdvertisingStopped() {}
 void BleHidKeyboard::Advertise() {}
+void BleHidKeyboard::PublishLinks() {}
+bool BleHidKeyboard::SendInput(uint8_t, const uint8_t*, uint16_t) { return false; }
 
 }  // namespace micropixel::platform::bluetooth
 
