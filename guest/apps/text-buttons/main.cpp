@@ -15,6 +15,7 @@
 //   SET <n> <text>       -> "OK"   (\n in the text is Enter, \t Tab, \\ a backslash)
 //   NAME <n> <label>     -> "OK"
 //   PRESS <n>            -> "OK"   (types it now, as if the button was tapped)
+//   FORGET               -> "OK"   (forgets every paired computer)
 // Only US-keyboard ASCII is typed; other characters are skipped.
 #include <stdint.h>
 
@@ -713,6 +714,9 @@ class TextButtonsApp final {
             }
             Press(*button);
             Reply("OK\n");
+        } else if (StartsWith(line, "FORGET") && line[6] == '\0') {
+            // Drops every saved pairing so the Macs can pair again from scratch.
+            Reply(keyboard_.ForgetBonds() ? "OK\n" : "ERR could not forget pairings\n");
         } else if (line[0] != '\0') {
             Reply("ERR unknown command\n");
         }
