@@ -21,6 +21,7 @@ export class GotchiUsb {
     let hello = null, lastError;
     while (!hello && Date.now() < deadline) {
       try { hello = await this.request('HELLO', '', 2000); } catch (e) { lastError = e; if (!/Timed out/.test(e.message)) throw e; }
+      if (!hello && this.inDownloadMode) { this.inDownloadMode = false; await startFirmware(this.port); }
     }
     if (!hello) throw lastError || new Error('The Gotchi did not answer');
     const f = hello.split(' ');
@@ -42,6 +43,7 @@ export class GotchiUsb {
         const { value, done } = await this.reader.read();
         if (done) break;
         this.buf += dec.decode(value, { stream: true });
+        if (this.buf.includes('waiting for download')) this.inDownloadMode = true;
         if (this.buf.length > 131072) this.buf = this.buf.slice(-65536);
         this.wake?.();
       }
@@ -154,6 +156,15 @@ export class GotchiUsb {
 function b64text(s) { return new TextDecoder().decode(Uint8Array.from(atob(s), c => c.charCodeAt(0))); }
 function b64(u8) { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); }
 function hex(buf) { return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join(''); }
+
+// Opening the port can leave the chip waiting for a download (seen with Chrome on
+// Windows). Release both lines first, or the reset enters download mode again.
+async function startFirmware(port) {
+  await port.setSignals({ dataTerminalReady: false, requestToSend: false });
+  await port.setSignals({ dataTerminalReady: false, requestToSend: true });
+  await new Promise(r => setTimeout(r, 120));
+  await port.setSignals({ dataTerminalReady: false, requestToSend: false });
+}
 
 // Tells V1 from V2 on a chip in flash mode (an esptool-js ESPLoader), so it works
 // whatever firmware is installed. The two devices look the same from outside.
