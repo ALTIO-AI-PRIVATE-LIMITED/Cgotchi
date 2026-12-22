@@ -1,8 +1,10 @@
-import { GotchiUsb } from './gotchi-usb.js';
+import { GotchiUsb, detectBoard } from './gotchi-usb.js';
 
 const STORE = 'https://micropixel.ai';
 // Cheeko Gotchi: ESP32-S3, 296x240 screen. Used until a real Gotchi is connected.
 const GOTCHI = { target: 'xtensa', width: 296, height: 240 };
+// Board names the firmware reports, as customers know them.
+const MODELS = { 'Cheeko Gotchi': 'CGotchi V1', 'Cheeko Gotchi V2': 'CGotchi V2' };
 const $ = id => document.getElementById(id);
 let catalog = [];        // merged list of installable apps
 let device = null;       // { status, apps, storeUsed, storeTotal }
@@ -225,7 +227,7 @@ function showDevice() {
   $('meter').hidden = !device;
   if (device) {
     const s = device.status;
-    $('devName').textContent = `${s.board || 'Gotchi'} connected`;
+    $('devName').textContent = `${MODELS[s.board] || s.board || 'Gotchi'} connected`;
     $('devInfo').textContent = `${s.chip} · ${s.width}×${s.height} · firmware ${s.firmware} · ${device.apps.length} apps · ${fmt(device.storeUsed)} of ${fmt(device.storeTotal)}`;
     $('meter').firstChild.style.width = (device.storeTotal ? 100 * device.storeUsed / device.storeTotal : 0) + '%';
   } else { $('devName').textContent = 'No Gotchi connected'; $('devInfo').textContent = 'Plug it in over USB, then Connect'; }
@@ -411,46 +413,54 @@ async function loadFirmware() {
   const r = await fetch('/api/file?path=firmware/manifest.json');
   if (!r.ok) { $('fwMeta').textContent = 'No firmware published yet.'; return; }
   firmware = await r.json();
-  $('fwTitle').textContent = `Main firmware v${firmware.version}`;
-  $('fwMeta').textContent = `Cheeko Gotchi · ESP32-S3 · built ${firmware.built}`;
+  const { v1, v2 } = firmware.boards;
+  $('fwMeta').textContent = `CGotchi V1: v${v1.version} · CGotchi V2: v${v2.version}`;
   $('fwUpdate').disabled = $('fwFull').disabled = !GotchiUsb.supported();
 }
 async function flash(mode) {
-  const parts = mode === 'full' ? firmware.full : firmware.update;
   const log = t => { $('fwLog').hidden = false; $('fwLog').textContent += t + '\n'; $('fwLog').scrollTop = 1e9; };
   if (usb) { await usb.disconnect(); usb = null; device = null; showDevice(); }
   $('fwUpdate').disabled = $('fwFull').disabled = true; $('fwLog').textContent = '';
   const bar = $('fwProgress'); bar.hidden = false; bar.firstChild.style.width = '0%';
-  let transport, restarted = false;
-  try {
-    const { ESPLoader, Transport } = await import('https://unpkg.com/esptool-js@0.5.7/bundle.js');
-    const port = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x303a }] });
-    log('Downloading firmware…');
-    const files = [];
-    for (const p of parts) {
-      const res = await fetch('/api/file?path=firmware/' + p.file);
-      if (!res.ok) throw new Error('Download failed: ' + p.file);
-      const bytes = new Uint8Array(await res.arrayBuffer());
-      let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-      files.push({ data: bin, address: p.offset });
-    }
-    transport = new Transport(port, true);
-    const loader = new ESPLoader({ transport, baudrate: 460800, romBaudrate: 115200,
-      terminal: { clean() {}, writeLine: log, write: t => { $('fwLog').textContent += t; } } });
-    log('Connecting to ' + await loader.main());
-    const total = files.reduce((n, f) => n + f.data.length, 0); const done = files.map(() => 0);
-    await loader.writeFlash({ fileArray: files, flashSize: 'keep', flashMode: 'keep', flashFreq: 'keep', eraseAll: mode === 'full', compress: true,
-      reportProgress: (i, written) => { done[i] = written; bar.firstChild.style.width = (100 * done.reduce((a, b) => a + b, 0) / total) + '%'; } });
-    log('Firmware written. Restarting the Gotchi…');
+  let transport, loader, restarted = false;
+  const restart = async () => {
     try { await loader.after('hard_reset'); } catch {}
     // USB-JTAG reset: hold RTS with DTR released, then let go.
     try {
       await transport.setDTR(false); await transport.setRTS(true);
       await new Promise(r => setTimeout(r, 120)); await transport.setRTS(false);
     } catch {}
+  };
+  try {
+    const { ESPLoader, Transport } = await import('https://unpkg.com/esptool-js@0.5.7/bundle.js');
+    const port = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x303a }] });
+    transport = new Transport(port, true);
+    loader = new ESPLoader({ transport, baudrate: 460800, romBaudrate: 115200,
+      terminal: { clean() {}, writeLine: log, write: t => { $('fwLog').textContent += t; } } });
+    log('Connecting to ' + await loader.main());
+    const board = loader.chip.CHIP_NAME === 'ESP32-S3' ? await detectBoard(loader) : null;
+    if (!board) throw new Error('Could not tell which CGotchi this is, so nothing was changed. Unplug it, plug it back in and try again.');
+    const build = firmware.boards[board];
+    log(`This is a CGotchi ${board.toUpperCase()}. Downloading its firmware v${build.version}…`);
+    const files = [];
+    for (const p of build[mode]) {
+      const res = await fetch('/api/file?path=firmware/' + p.file);
+      if (!res.ok) throw new Error('Download failed: ' + p.file);
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+      files.push({ data: bin, address: p.offset });
+    }
+    const total = files.reduce((n, f) => n + f.data.length, 0); const done = files.map(() => 0);
+    await loader.writeFlash({ fileArray: files, flashSize: 'keep', flashMode: 'keep', flashFreq: 'keep', eraseAll: mode === 'full', compress: true,
+      reportProgress: (i, written) => { done[i] = written; bar.firstChild.style.width = (100 * done.reduce((a, b) => a + b, 0) / total) + '%'; } });
+    log('Firmware written. Restarting the Gotchi…');
+    await restart();
     log('Done.');
     restarted = true;
-  } catch (e) { if (e.name !== 'NotFoundError') log('Failed: ' + e.message); }
+  } catch (e) {
+    if (e.name !== 'NotFoundError') log('Failed: ' + e.message);
+    if (loader) await restart();  // leave flash mode
+  }
   try { await transport?.disconnect(); } catch {}
   $('fwUpdate').disabled = $('fwFull').disabled = false;
   if (restarted) $('restartNotice').showModal();

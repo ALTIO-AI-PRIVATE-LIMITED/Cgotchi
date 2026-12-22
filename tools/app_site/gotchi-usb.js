@@ -154,3 +154,30 @@ export class GotchiUsb {
 function b64text(s) { return new TextDecoder().decode(Uint8Array.from(atob(s), c => c.charCodeAt(0))); }
 function b64(u8) { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); }
 function hex(buf) { return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join(''); }
+
+// Tells V1 from V2 on a chip in flash mode (an esptool-js ESPLoader), so it works
+// whatever firmware is installed. The two devices look the same from outside.
+// V1: the I2C pull-ups (GPIO11/12) are always powered and GPIO45 is unconnected.
+// V2: the pull-ups hang on the peripheral rail that GPIO45 switches on.
+// Returns 'v1', 'v2', or null when the pins match neither.
+export async function detectBoard(loader) {
+  const GPIO = 0x60004000, IO_MUX = 0x60009004, I2C = 0b11 << 11, RAIL = 1 << 13;
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const pulledUp = async () => ((await loader.readReg(GPIO + 0x3c)) & I2C) >>> 11;
+  await loader.writeReg(GPIO + 0x28, I2C);                 // GPIO11/12: input with a weak pull-down
+  for (const pin of [11, 12]) await loader.writeReg(IO_MUX + 4 * pin, 0x1a80);
+  await loader.writeReg(GPIO + 0x18, RAIL);                // GPIO45: output, low
+  await loader.writeReg(GPIO + 0x554 + 4 * 45, 0x100);
+  await loader.writeReg(IO_MUX + 4 * 45, 0x1800);
+  await loader.writeReg(GPIO + 0x30, RAIL);
+  // The rail's capacitors need a moment to drain.
+  let off = await pulledUp();
+  for (const end = Date.now() + 2000; off && Date.now() < end; off = await pulledUp()) await wait(20);
+  await loader.writeReg(GPIO + 0x14, RAIL);
+  await wait(100);
+  const on = await pulledUp();
+  await loader.writeReg(GPIO + 0x18, RAIL);
+  await loader.writeReg(GPIO + 0x34, RAIL);
+  if (on !== 0b11) return null;
+  return off === 0b11 ? 'v1' : off === 0 ? 'v2' : null;
+}
