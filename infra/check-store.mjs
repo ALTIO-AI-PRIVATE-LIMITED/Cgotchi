@@ -31,10 +31,11 @@ for (const app of apps) {
 }
 
 const firmware = readJson('private/firmware/manifest.json');
-for (const parts of [firmware.update, firmware.full]) {
+for (const board of ['v1', 'v2']) for (const parts of [firmware.boards[board].update, firmware.boards[board].full]) {
   if (!Array.isArray(parts) || parts.length === 0) throw new Error('Firmware manifest is incomplete.');
   for (const { file } of parts) {
-    if (!/^[a-zA-Z0-9._-]+\.bin$/.test(file) || !statSync(`private/firmware/${file}`).size) {
+    // The prefix keeps one board's firmware from being offered to the other.
+    if (!file.startsWith(`${board}-`) || !/^[a-zA-Z0-9._-]+\.bin$/.test(file) || !statSync(`private/firmware/${file}`).size) {
       throw new Error(`Invalid firmware file: ${file}`);
     }
   }
