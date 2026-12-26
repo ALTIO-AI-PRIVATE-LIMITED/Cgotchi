@@ -1,41 +1,86 @@
 {
-  "version": "0.9.8-devcon",
-  "commit": "8fe4913",
-  "built": "2026-11-04",
-  "update": [
-    {
-      "file": "bootloader.bin",
-      "offset": 0
+  "boards": {
+    "v1": {
+      "version": "0.9.8-devcon",
+      "commit": "8fe4913",
+      "built": "2026-11-04",
+      "update": [
+        {
+          "file": "v1-bootloader.bin",
+          "offset": 0
+        },
+        {
+          "file": "v1-partition-table.bin",
+          "offset": 32768
+        },
+        {
+          "file": "v1-ota_data_initial.bin",
+          "offset": 65536
+        },
+        {
+          "file": "v1-micropixel.bin",
+          "offset": 196608
+        }
+      ],
+      "full": [
+        {
+          "file": "v1-bootloader.bin",
+          "offset": 0
+        },
+        {
+          "file": "v1-partition-table.bin",
+          "offset": 32768
+        },
+        {
+          "file": "v1-ota_data_initial.bin",
+          "offset": 65536
+        },
+        {
+          "file": "v1-micropixel.bin",
+          "offset": 196608
+        }
+      ]
     },
-    {
-      "file": "partition-table.bin",
-      "offset": 32768
-    },
-    {
-      "file": "ota_data_initial.bin",
-      "offset": 65536
-    },
-    {
-      "file": "micropixel.bin",
-      "offset": 196608
+    "v2": {
+      "version": "0.9.8",
+      "commit": "79d1b08",
+      "built": "2026-12-22",
+      "update": [
+        {
+          "file": "v2-bootloader.bin",
+          "offset": 0
+        },
+        {
+          "file": "v2-partition-table.bin",
+          "offset": 32768
+        },
+        {
+          "file": "v2-ota_data_initial.bin",
+          "offset": 65536
+        },
+        {
+          "file": "v2-micropixel.bin",
+          "offset": 196608
+        }
+      ],
+      "full": [
+        {
+          "file": "v2-bootloader.bin",
+          "offset": 0
+        },
+        {
+          "file": "v2-partition-table.bin",
+          "offset": 32768
+        },
+        {
+          "file": "v2-ota_data_initial.bin",
+          "offset": 65536
+        },
+        {
+          "file": "v2-micropixel.bin",
+          "offset": 196608
+        }
+      ]
     }
-  ],
-  "full": [
-    {
-      "file": "bootloader.bin",
-      "offset": 0
-    },
-    {
-      "file": "partition-table.bin",
-      "offset": 32768
-    },
-    {
-      "file": "ota_data_initial.bin",
-      "offset": 65536
-    },
-    {
-      "file": "micropixel.bin",
-      "offset": 196608
-    }
-  ]
+  }
 }
